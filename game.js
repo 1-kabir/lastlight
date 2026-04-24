@@ -150,6 +150,11 @@ class MainScene extends Phaser.Scene {
 
         //Flashlight Flicker Logic
         this.scheduleNextFlicker();
+
+        // Heartbeat Logic
+        this.heartbeatAudio = new Audio('heartbeat.mp3');
+        this.nextHeartbeatTime = 0;
+        this.hasMoved = false; // Require user interaction to start audio
     }
 
     scheduleNextFlicker() {
@@ -217,10 +222,34 @@ class MainScene extends Phaser.Scene {
 
         // Dynamic Battery Drain
         const isMoving = vx !== 0 || vy !== 0;
+        
+        if (isMoving && !this.hasMoved) {
+            this.hasMoved = true;
+        }
+        
         const drainRate = isMoving ? 1.0 : 0.2;
         this.battery = Math.max(0, this.battery - (drainRate * delta / 1000));
 
         this.game.events.emit('batteryUpdate', this.battery);
+
+        // Heartbeat Update Logic
+        if (this.hasMoved && time > this.nextHeartbeatTime) {
+            const batteryRatio = Math.max(0, this.battery / 100);
+            
+            // Volume: 0.1 at 100%, 1.0 at 0%
+            const volume = 0.1 + ((1 - batteryRatio) * 0.9);
+            
+            // Delay: 3000ms at 100%, 500ms at 0%
+            const delay = 500 + (batteryRatio * 2500);
+
+            // Play the sound
+            this.heartbeatAudio.volume = volume;
+            // Catch error if autoplay is blocked
+            this.heartbeatAudio.currentTime = 0;
+            this.heartbeatAudio.play().catch(e => console.warn('Audio play blocked:', e));
+
+            this.nextHeartbeatTime = time + delay;
+        }
     }
 }
 
