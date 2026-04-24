@@ -1,5 +1,74 @@
 /** @type {import('phaser')} */
 
+// --- SCENES ---
+class TitleScene extends Phaser.Scene {
+    constructor() {
+        super('TitleScene');
+    }
+
+    create() {
+        this.cameras.main.fadeIn(1000, 0, 0, 0);
+        if (this.scene.isActive('UIScene')) {
+            this.scene.stop('UIScene');
+        }
+
+        const width = this.cameras.main.width;
+        const height = this.cameras.main.height;
+
+        const title = this.add.text(width / 2, height / 2 - 100, 'LAST LIGHT', {
+            fontFamily: '"Rubik Storm"',
+            fontSize: '80px',
+            color: '#ffffff'
+        }).setOrigin(0.5);
+
+        const buttonStyle = {
+            fontFamily: '"Rethink Sans"',
+            fontSize: '32px',
+            color: '#ffffff',
+            backgroundColor: '#1a1a1a',
+            padding: { x: 40, y: 15 }
+        };
+
+        const newButton = this.add.text(width / 2, height / 2 + 50, 'NEW', buttonStyle)
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
+
+        const hasSave = localStorage.getItem('lastlight_level');
+        const resumeButton = this.add.text(width / 2, height / 2 + 140, 'RESUME', buttonStyle)
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
+        
+        if (!hasSave) {
+            resumeButton.setAlpha(0.3);
+            resumeButton.disableInteractive();
+        }
+
+        newButton.on('pointerdown', () => {
+            localStorage.removeItem('lastlight_level');
+            this.cameras.main.fadeOut(1000, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('MainScene', { level: 'level1' });
+            });
+        });
+
+        resumeButton.on('pointerdown', () => {
+            const savedLevel = localStorage.getItem('lastlight_level') || 'level1';
+            this.cameras.main.fadeOut(1000, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('MainScene', { level: savedLevel });
+            });
+        });
+
+        [newButton, resumeButton].forEach(btn => {
+            if (btn.input && btn.input.enabled) {
+                btn.on('pointerover', () => btn.setBackgroundColor('#333333'));
+                btn.on('pointerout', () => btn.setBackgroundColor('#1a1a1a'));
+            }
+        });
+    }
+}
+
+// --- MAIN GAMEPLAY ---
 class MainScene extends Phaser.Scene {
     constructor() {
         super('MainScene');
@@ -8,17 +77,27 @@ class MainScene extends Phaser.Scene {
     init(data) {
         this.levelKey = data.level || 'level1';
         this.isTransitioning = false;
+        localStorage.setItem('lastlight_level', this.levelKey);
     }
 
     preload() {
         if (!this.textures.exists('player')) {
             this.load.image('player', 'assets/player.png');
         }
+        if (!this.textures.exists('bad1')) {
+            this.load.image('bad1', 'assets/bad1.png');
+        }
+        if (!this.textures.exists('bad2')) {
+            this.load.image('bad2', 'assets/bad2.png');
+        }
+        if (!this.textures.exists('regen')) {
+            this.load.image('regen', 'assets/regen.png');
+        }
         if (!this.textures.exists('tiles')) {
             this.load.image('tiles', 'tileset_extruded.png');
         }
 
-        const ALL_LEVELS = ['level1', 'level2', 'level3'];
+        const ALL_LEVELS = ['level1', 'level2', 'level3', 'level4'];
         for (const key of ALL_LEVELS) {
             if (!this.cache.tilemap.exists(key)) {
                 this.load.tilemapTiledJSON(key, `levels/${key}.json`);
@@ -71,6 +150,9 @@ class MainScene extends Phaser.Scene {
     create() {
         this.isTransitioning = false;
         this.cameras.main.fadeIn(1000, 0, 0, 0);
+        if (!this.scene.isActive('UIScene')) {
+            this.scene.launch('UIScene');
+        }
         this.generateDarknessTexture();
 
         const map = this.make.tilemap({ key: this.levelKey });
@@ -112,9 +194,15 @@ class MainScene extends Phaser.Scene {
 
         if (!spawnPoint) {
             console.warn(`PlayerSpawn not found in level: ${this.levelKey}. Using default position.`);
+        } else {
+            const spawnGlow = this.add.graphics({ x: startX, y: startY });
+            spawnGlow.fillStyle(0x22c55e, 0.3);
+            spawnGlow.fillEllipse(0, 0, 20, 10);
+            spawnGlow.setDepth(2);
         }
 
         this.player = this.physics.add.sprite(startX, startY, 'player');
+        this.player.setPushable(false);
         this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
         this.player.setCollideWorldBounds(true);
         this.player.setScale(1.25);
@@ -131,8 +219,84 @@ class MainScene extends Phaser.Scene {
         if (frontWallsLayer) {
             frontWallsLayer.setDepth(10);
             frontWallsLayer.setCollisionByProperty({ collides: true });
-            this.physics.add.collider(this.player, frontWallsLayer);
+                    this.physics.add.collider(this.player, frontWallsLayer);
         }
+
+        this.enemies = this.physics.add.group();
+        const currentNum = parseInt(this.levelKey.replace('level', '')) || 1;
+        const maxEnemies = 8 + ((currentNum - 1) * 2);
+
+        const validSpawnTiles = [];
+        const cw = this.cameras.main.width / 3;
+        const ch = this.cameras.main.height / 3;
+        const camRect = new Phaser.Geom.Rectangle(startX - cw / 2, startY - ch / 2, cw, ch);
+
+        const exitObjFind = map.findObject("Positions", obj => obj.name && obj.name.trim() === "PlayerExit");
+
+        groundLayer.forEachTile(tile => {
+            if (!tile || tile.index < 0) return;
+            if (tile.properties && tile.properties.collides) return;
+
+            let validNeighbors = true;
+            for (let dx = -1; dx <= 1; dx++) {
+                for (let dy = -1; dy <= 1; dy++) {
+                    if (dx === 0 && dy === 0) continue;
+                    const neighbor = groundLayer.getTileAt(tile.x + dx, tile.y + dy);
+                    if (!neighbor || neighbor.index < 0 || (neighbor.properties && neighbor.properties.collides)) {
+                        validNeighbors = false;
+                        break;
+                    }
+                }
+                if (!validNeighbors) break;
+            }
+            if (!validNeighbors) return;
+
+            const px = tile.pixelX + tile.width / 2;
+            const py = tile.pixelY + tile.height / 2;
+
+            if (spawnPoint) {
+                if (Phaser.Math.Distance.Between(px, py, spawnPoint.x, spawnPoint.y) < 5 * 16) return;
+            }
+            
+            if (exitObjFind) {
+                const ex = exitObjFind.x + (exitObjFind.width || 16)/2;
+                const ey = exitObjFind.y + (exitObjFind.height || 16)/2;
+                if (Phaser.Math.Distance.Between(px, py, ex, ey) < 2 * 16) return;
+            }
+
+            if (camRect.contains(px, py)) return;
+
+            validSpawnTiles.push({ x: px, y: py });
+        });
+
+        Phaser.Utils.Array.Shuffle(validSpawnTiles);
+        
+        const numToSpawn = Math.min(maxEnemies, validSpawnTiles.length);
+        for (let i = 0; i < numToSpawn; i++) {
+            const isBad2 = (i === 0) || (Math.random() < 0.10);
+            const type = isBad2 ? 'bad2' : 'bad1';
+            const pos = validSpawnTiles[i];
+            const enemy = this.enemies.create(pos.x, pos.y, type);
+            enemy.type = type;
+            
+            enemy.body.setSize(14, 4);
+            enemy.body.setOffset((enemy.width - 14) / 2, enemy.height - 4);
+        }
+
+        this.regenPoints = this.physics.add.staticGroup();
+        let regenSpawned = 0;
+        const maxRegens = currentNum + 1;
+        for (let i = numToSpawn; i < validSpawnTiles.length && regenSpawned < maxRegens; i++) {
+            const pos = validSpawnTiles[i];
+            const regen = this.regenPoints.create(pos.x, pos.y, 'regen');
+            regen.body.setSize(6, 3);
+            regen.body.setOffset((regen.width - 6) / 2, regen.height - 3);
+            regenSpawned++;
+        }
+
+        this.physics.add.collider(this.enemies, customColliders);
+        this.physics.add.collider(this.enemies, frontWallsLayer);
+        this.physics.add.collider(this.enemies, this.player);
 
         this.cameras.main.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
         this.cameras.main.startFollow(this.player, false);
@@ -153,10 +317,15 @@ class MainScene extends Phaser.Scene {
                 this.cameras.main.fadeOut(1000, 0, 0, 0);
                 this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
                     const currentNum = parseInt(this.levelKey.replace('level', '')) || 1;
-                    let nextNum = currentNum + 1;
-                    if (nextNum > 3) nextNum = 1;
-                    const nextLevel = `level${nextNum}`;
-                    this.scene.start('MainScene', { level: nextLevel });
+                    if (currentNum === 4) {
+                        localStorage.removeItem('lastlight_level');
+                        this.scene.start('EndScene');
+                    } else {
+                        const nextNum = currentNum + 1;
+                        const nextLevel = `level${nextNum}`;
+                        localStorage.setItem('lastlight_level', nextLevel);
+                        this.scene.start('MainScene', { level: nextLevel });
+                    }
                 });
             });
         }
@@ -226,7 +395,27 @@ class MainScene extends Phaser.Scene {
             console.log(`Darkness Removed: ${enabled ? "ENABLED" : "DISABLED"}`);
         };
 
-        console.log("Debug commands available: window.setInfiniteBattery(bool), window.freezeBattery(bool), and window.removeDarkness(bool)");
+        window.skipLevel = () => {
+            if (this.isTransitioning) return;
+            this.isTransitioning = true;
+            console.log("Skipping level...");
+            
+            this.cameras.main.fadeOut(1000, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                const currentNum = parseInt(this.levelKey.replace('level', '')) || 1;
+                if (currentNum === 4) {
+                    localStorage.removeItem('lastlight_level');
+                    this.scene.start('EndScene');
+                } else {
+                    const nextNum = currentNum + 1;
+                    const nextLevel = `level${nextNum}`;
+                    localStorage.setItem('lastlight_level', nextLevel);
+                    this.scene.start('MainScene', { level: nextLevel });
+                }
+            });
+        };
+
+        console.log("Debug commands available: window.setInfiniteBattery(bool), window.freezeBattery(bool), window.removeDarkness(bool), and window.skipLevel()");
     }
 
     scheduleNextFlicker() {
@@ -285,6 +474,17 @@ class MainScene extends Phaser.Scene {
             if (this.flickerTween && this.flickerTween.isPlaying()) {
                 this.flickerTween.stop();
                 this.darknessSprite.alpha = 1;
+            }
+
+            if (this.enemies) {
+                this.enemies.getChildren().forEach(enemy => {
+                    const dist = Phaser.Math.Distance.Between(enemy.x, enemy.y, this.player.x, this.player.y);
+                    if (dist <= 64) { 
+                        enemy.knockbackEnd = time + 300; 
+                        const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, enemy.x, enemy.y);
+                        enemy.setVelocity(Math.cos(angle) * 150, Math.sin(angle) * 150);
+                    }
+                });
             }
         }
         if (this.powerups[2].active && time > this.powerups[2].deactivateTime) {
@@ -366,7 +566,80 @@ class MainScene extends Phaser.Scene {
             this.battery = Math.max(0, this.battery - (drainRate * delta / 1000));
         }
 
+        let drainingEnemiesCount = 0;
+
+        this.enemies.getChildren().forEach(enemy => {
+            const dist = Phaser.Math.Distance.Between(enemy.x, enemy.y, this.player.x, this.player.y);
+            const distTiles = dist / 16;
+
+            enemy.setDepth(enemy.y > this.player.y ? 16 : 14);
+
+            if (enemy.knockbackEnd && time < enemy.knockbackEnd) {
+                if (enemy.body.velocity.x !== 0) {
+                    enemy.setFlipX(enemy.body.velocity.x > 0);
+                }
+                return;
+            }
+
+            if (distTiles <= 5) {
+                let speed = enemy.type === 'bad2' ? 40 : 25;
+                if (distTiles <= 3) {
+                    drainingEnemiesCount++;
+                    speed = enemy.type === 'bad2' ? 20 : 10;
+                    
+                    const offset = (Math.random() - 0.5) * 1.5;
+                    enemy.setOrigin(0.5 + (offset / enemy.width), 0.5 + (offset / enemy.height));
+                    
+                    const drainAmount = (enemy.type === 'bad2' ? 2.5 : 1.0) * (delta / 1000);
+                    if (!this.isInfiniteBattery && !this.isBatteryFrozen) {
+                        this.battery = Math.max(0, this.battery - drainAmount);
+                    }
+                } else {
+                    enemy.setOrigin(0.5, 0.5);
+                }
+                
+                this.physics.moveToObject(enemy, this.player, speed);
+                
+                if (enemy.body.velocity.x !== 0) {
+                    enemy.setFlipX(enemy.body.velocity.x > 0);
+                }
+            } else {
+                enemy.setVelocity(0, 0);
+                enemy.setOrigin(0.5, 0.5);
+            }
+        });
+
+        if (this.regenPoints) {
+            let isRegenerating = false;
+            this.regenPoints.getChildren().forEach(regen => {
+                regen.setDepth(regen.y > this.player.y ? 16 : 14);
+                
+                const playerTileX = Math.floor(this.player.x / 16);
+                const playerTileY = Math.floor(this.player.y / 16);
+                const regenTileX = Math.floor(regen.x / 16);
+                const regenTileY = Math.floor(regen.y / 16);
+                
+                if (Math.abs(playerTileX - regenTileX) <= 1 && Math.abs(playerTileY - regenTileY) <= 1) {
+                    isRegenerating = true;
+                }
+            });
+            
+            if (isRegenerating && !this.isBatteryFrozen) {
+                const regenMultiplier = drainingEnemiesCount > 3 ? 2.5 : 1.5;
+                const regenAmount = 1.0 * regenMultiplier * (delta / 1000);
+                this.battery = Math.min(100, this.battery + regenAmount);
+            }
+        }
+
         this.game.events.emit('batteryUpdate', this.battery);
+
+        if (this.battery <= 0 && !this.isTransitioning) {
+            this.isTransitioning = true;
+            this.cameras.main.fadeOut(500, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('GameOverScene', { level: this.levelKey });
+            });
+        }
 
         if (this.hasMoved && time > this.nextHeartbeatTime) {
             const batteryRatio = Math.max(0, this.battery / 100);
@@ -392,9 +665,128 @@ class MainScene extends Phaser.Scene {
     }
 }
 
+class GameOverScene extends Phaser.Scene {
+    constructor() {
+        super('GameOverScene');
+    }
+
+    init(data) {
+        this.levelToRestart = data.level || 'level1';
+    }
+
+    create() {
+        if (this.scene.isActive('UIScene')) {
+            this.scene.stop('UIScene');
+        }
+
+        this.cameras.main.fadeIn(500, 0, 0, 0);
+
+        const width = this.cameras.main.width;
+        const height = this.cameras.main.height;
+
+        this.add.text(width / 2, height / 2 - 100, 'YOU RAN OUT OF BATTERY', {
+            fontFamily: '"Rubik Storm"',
+            fontSize: '48px',
+            color: '#ff0000',
+            align: 'center',
+            wordWrap: { width: 700 }
+        }).setOrigin(0.5);
+
+        const buttonStyle = {
+            fontFamily: '"Rethink Sans"',
+            fontSize: '28px',
+            color: '#ffffff',
+            backgroundColor: '#1a1a1a',
+            padding: { x: 30, y: 12 }
+        };
+
+        const respawnButton = this.add.text(width / 2, height / 2 + 60, 'RESPAWN', buttonStyle)
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
+
+        const menuButton = this.add.text(width / 2, height / 2 + 140, 'BACK TO MAIN MENU', buttonStyle)
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
+
+        respawnButton.on('pointerdown', () => {
+            this.cameras.main.fadeOut(500, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('MainScene', { level: this.levelToRestart });
+            });
+        });
+
+        menuButton.on('pointerdown', () => {
+            this.cameras.main.fadeOut(500, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('TitleScene');
+            });
+        });
+
+        [respawnButton, menuButton].forEach(btn => {
+            btn.on('pointerover', () => btn.setBackgroundColor('#333333'));
+            btn.on('pointerout', () => btn.setBackgroundColor('#1a1a1a'));
+        });
+    }
+}
+
+class EndScene extends Phaser.Scene {
+    constructor() {
+        super('EndScene');
+    }
+
+    create() {
+        if (this.scene.isActive('UIScene')) {
+            this.scene.stop('UIScene');
+        }
+
+        this.cameras.main.fadeIn(2000, 0, 0, 0);
+
+        const width = this.cameras.main.width;
+        const height = this.cameras.main.height;
+
+        this.add.text(width / 2, height / 2 - 120, 'THE END', {
+            fontFamily: '"Rubik Storm"',
+            fontSize: '80px',
+            color: '#ffffff'
+        }).setOrigin(0.5);
+
+        const bodyText = "Thank you for playing!\n\nThis game was made for X-Celsior'26's Game Jam\nby The Heritage School team\nby Kabir Mukherjee and Pranay Gupta.";
+
+        this.add.text(width / 2, height / 2 + 60, bodyText, {
+            fontFamily: '"Rethink Sans"',
+            fontSize: '24px',
+            color: '#cccccc',
+            align: 'center',
+            lineSpacing: 10,
+            wordWrap: { width: 600 }
+        }).setOrigin(0.5);
+
+        const btn = this.add.text(width / 2, height - 80, 'BACK TO TITLE', {
+            fontFamily: '"Rethink Sans"',
+            fontSize: '20px',
+            color: '#888888',
+            backgroundColor: '#111111',
+            padding: { x: 20, y: 10 }
+        })
+        .setOrigin(0.5)
+        .setInteractive({ useHandCursor: true });
+
+        btn.on('pointerdown', () => {
+            this.cameras.main.fadeOut(1000, 0, 0, 0);
+            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                this.scene.start('TitleScene');
+            });
+        });
+
+        btn.on('pointerover', () => btn.setColor('#ffffff'));
+        btn.on('pointerout', () => btn.setColor('#888888'));
+    }
+}
+
+// --- UI & HUD ---
 class UIScene extends Phaser.Scene {
     constructor() {
-        super({ key: 'UIScene', active: true });
+        super({ key: 'UIScene', active: false });
     }
 
     preload() {
@@ -407,15 +799,15 @@ class UIScene extends Phaser.Scene {
         const baseX = 60;
         const baseY = 80;
 
-        this.add.rectangle(baseX + 5, baseY + 5, 36, 74, 0x000000, 0.6);
-        this.add.rectangle(baseX + 5, baseY - 37, 16, 10, 0x000000, 0.6);
-        this.add.rectangle(baseX, baseY - 40, 16, 10, 0x1a1a1a);
-        this.add.rectangle(baseX, baseY - 40, 10, 6, 0x94a3b8);
-        this.add.rectangle(baseX, baseY, 36, 74, 0x1a1a1a);
-        this.add.rectangle(baseX, baseY, 28, 66, 0x222222);
+        this.add.rectangle(baseX + 6, baseY + 6, 45, 92, 0x000000, 0.6);
+        this.add.rectangle(baseX + 6, baseY - 46, 20, 12, 0x000000, 0.6);
+        this.add.rectangle(baseX, baseY - 50, 20, 12, 0x1a1a1a);
+        this.add.rectangle(baseX, baseY - 50, 12, 8, 0x94a3b8);
+        this.add.rectangle(baseX, baseY, 45, 92, 0x1a1a1a);
+        this.add.rectangle(baseX, baseY, 35, 82, 0x222222);
 
-        this.batteryFill = this.add.rectangle(baseX, baseY + 33, 24, 62, 0x22c55e).setOrigin(0.5, 1);
-        this.add.rectangle(baseX - 8, baseY, 4, 62, 0xffffff, 0.15);
+        this.batteryFill = this.add.rectangle(baseX, baseY + 41, 30, 78, 0x22c55e).setOrigin(0.5, 1);
+        this.add.rectangle(baseX - 10, baseY, 5, 78, 0xffffff, 0.15);
 
         this.targetPct = 1;
         this.currentPct = 1;
@@ -536,6 +928,7 @@ class UIScene extends Phaser.Scene {
     }
 }
 
+// --- CONFIGURATION ---
 const config = {
     type: Phaser.AUTO,
     width: 800,
@@ -554,7 +947,7 @@ const config = {
             debug: false
         }
     },
-    scene: [MainScene, UIScene]
+    scene: [TitleScene, MainScene, GameOverScene, EndScene, UIScene]
 };
 
 const game = new Phaser.Game(config);
