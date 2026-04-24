@@ -1,0 +1,26 @@
+{
+  "name": "lastlight",
+  "version": "1.0.0",
+  "description": "A Phaser game jam project.",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "set NODE_ENV=development && electron ."
+  },
+  "keywords": [
+    "phaser",
+    "electron",
+    "game"
+  ],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^28.0.0",
+    "electron-reloader": "^1.2.3"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "electron"
+    ]
+  }
+}
