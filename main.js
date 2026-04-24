@@ -20,14 +20,16 @@ function createWindow() {
         webPreferences: {
             nodeIntegration: false,
             contextIsolation: true,
-            sandbox: true,
-            webSecurity: false
+            sandbox: true
         }
     });
 
     win.loadFile('index.html');
-
     win.setMenuBarVisibility(false);
+
+    if (process.env.NODE_ENV === 'development' || !app.isPackaged) {
+        win.webContents.openDevTools({ mode: 'detach' });
+    }
 }
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
