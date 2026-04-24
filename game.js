@@ -34,15 +34,11 @@ class MainScene extends Phaser.Scene {
             );
 
             if (hasDimRing) {
-                // Soft center core
                 gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
                 gradient.addColorStop(0.3, 'rgba(255, 255, 255, 1)');
-                // Soft transition to dim outer ring
                 gradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.3)');
-                // Soft diffusion into total darkness
                 gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
             } else {
-                // Wide, soft diffusion for default light
                 gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
                 gradient.addColorStop(0.4, 'rgba(255, 255, 255, 1)');
                 gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
@@ -60,16 +56,13 @@ class MainScene extends Phaser.Scene {
     create() {
         this.generateDarknessTexture();
 
-        // Map Setup
         const map = this.make.tilemap({ key: this.levelKey });
         const tileset = map.addTilesetImage('tileset', 'tiles');
 
-        // Layers (ordered for Z-depth)
         const groundLayer = map.createLayer('Ground', tileset, 0, 0);
         const backWallsLayer = map.createLayer('Back Walls', tileset, 0, 0);
         if (backWallsLayer) backWallsLayer.setDepth(1);
 
-        //Custom Collision for Back Walls (Bottom 4 pixels only)
         const customColliders = this.physics.add.staticGroup();
         if (backWallsLayer) {
             const collisionTiles = backWallsLayer.filterTiles(tile => tile.properties && tile.properties.collides);
@@ -81,14 +74,13 @@ class MainScene extends Phaser.Scene {
                         tile.width,
                         4,
                         0x000000,
-                        0 // Invisible
+                        0 
                     );
                     customColliders.add(rect);
                 });
             }
         }
 
-        // Player Setup
         const spawnPoint = map.findObject("Positions", obj => obj.name === "PlayerSpawn");
         const startX = spawnPoint ? spawnPoint.x : 400;
         const startY = spawnPoint ? spawnPoint.y : 300;
@@ -106,7 +98,6 @@ class MainScene extends Phaser.Scene {
 
         this.physics.add.collider(this.player, customColliders);
 
-        // Front Walls Layer
         const frontWallsLayer = map.createLayer('Front Walls', tileset, 0, 0);
         if (frontWallsLayer) {
             frontWallsLayer.setDepth(10);
@@ -114,12 +105,10 @@ class MainScene extends Phaser.Scene {
             this.physics.add.collider(this.player, frontWallsLayer);
         }
 
-        // Camera Setup
         this.cameras.main.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
         this.cameras.main.startFollow(this.player, false);
         this.cameras.main.setZoom(3);
 
-        // Exit Logic
         const exitObj = map.findObject("Positions", obj => obj.name === "PlayerExit");
         if (exitObj) {
             const width = exitObj.width || 16;
@@ -134,7 +123,6 @@ class MainScene extends Phaser.Scene {
             });
         }
 
-        // Dual Darkness System
         this.flickerSprite = this.add.image(this.player.x, this.player.y, 'darkness_flicker');
         this.flickerSprite.setDepth(49);
 
@@ -144,17 +132,20 @@ class MainScene extends Phaser.Scene {
         this.textures.get('darkness').setFilter(Phaser.Textures.FilterMode.LINEAR);
         this.textures.get('darkness_flicker').setFilter(Phaser.Textures.FilterMode.LINEAR);
 
-        // Battery State
         this.battery = 100;
         this.keys = this.input.keyboard.addKeys('W,A,S,D');
 
-        //Flashlight Flicker Logic
         this.scheduleNextFlicker();
 
-        // Heartbeat Logic
-        this.heartbeatAudio = new Audio('heartbeat.mp3');
+        this.heartbeatAudioPool = [];
+        for (let i = 0; i < 50; i++) {
+            const audio = new Audio('heartbeat.mp3');
+            audio.preload = 'auto';
+            this.heartbeatAudioPool.push(audio);
+        }
+        this.heartbeatPoolIndex = 0;
         this.nextHeartbeatTime = 0;
-        this.hasMoved = false; // Require user interaction to start audio
+        this.hasMoved = false; 
     }
 
     scheduleNextFlicker() {
@@ -212,7 +203,6 @@ class MainScene extends Phaser.Scene {
             this.player.setVelocity(0);
         }
 
-        //  Progressive Light reduction
         const batteryScale = 0.4 + (this.battery / 100) * 0.6;
         this.darknessSprite.setScale(batteryScale);
         this.flickerSprite.setScale(batteryScale);
@@ -220,33 +210,35 @@ class MainScene extends Phaser.Scene {
         this.darknessSprite.setPosition(this.player.x, this.player.y);
         this.flickerSprite.setPosition(this.player.x, this.player.y);
 
-        // Dynamic Battery Drain
         const isMoving = vx !== 0 || vy !== 0;
-        
+
         if (isMoving && !this.hasMoved) {
             this.hasMoved = true;
         }
-        
+
         const drainRate = isMoving ? 1.0 : 0.2;
         this.battery = Math.max(0, this.battery - (drainRate * delta / 1000));
 
         this.game.events.emit('batteryUpdate', this.battery);
 
-        // Heartbeat Update Logic
         if (this.hasMoved && time > this.nextHeartbeatTime) {
             const batteryRatio = Math.max(0, this.battery / 100);
-            
-            // Volume: 0.1 at 100%, 1.0 at 0%
-            const volume = 0.1 + ((1 - batteryRatio) * 0.9);
-            
-            // Delay: 3000ms at 100%, 500ms at 0%
+
+            const volume = 0.4 + ((1 - batteryRatio) * 0.6);
+
             const delay = 500 + (batteryRatio * 2500);
 
-            // Play the sound
-            this.heartbeatAudio.volume = volume;
-            // Catch error if autoplay is blocked
-            this.heartbeatAudio.currentTime = 0;
-            this.heartbeatAudio.play().catch(e => console.warn('Audio play blocked:', e));
+            for (let i = 0; i < 10; i++) {
+                const sound = this.heartbeatAudioPool[this.heartbeatPoolIndex];
+                sound.volume = 1.0; 
+                
+                if (sound.readyState >= 1) {
+                    sound.currentTime = 0;
+                }
+                sound.play().catch(e => console.warn('Audio play blocked:', e));
+
+                this.heartbeatPoolIndex = (this.heartbeatPoolIndex + 1) % this.heartbeatAudioPool.length;
+            }
 
             this.nextHeartbeatTime = time + delay;
         }

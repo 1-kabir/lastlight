@@ -21,6 +21,7 @@ function createWindow() {
             nodeIntegration: false,
             contextIsolation: true,
             sandbox: true,
+            webSecurity: false
         }
     });
 
@@ -29,6 +30,8 @@ function createWindow() {
     win.setMenuBarVisibility(false);
 }
 
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+
 app.whenReady().then(() => {
     createWindow();
 
@@ -36,6 +39,12 @@ app.whenReady().then(() => {
         if (BrowserWindow.getAllWindows().length === 0) {
             createWindow();
         }
+    });
+
+    app.on('web-contents-created', (event, contents) => {
+        contents.on('console-message', (event, level, message, line, sourceId) => {
+            console.log(`[Renderer] ${message} (line ${line})`);
+        });
     });
 });
 
