@@ -1,6 +1,4 @@
-/** @type {import('phaser')} */
 
-// --- SCENES ---
 class TitleScene extends Phaser.Scene {
     constructor() {
         super('TitleScene');
@@ -37,7 +35,7 @@ class TitleScene extends Phaser.Scene {
         const resumeButton = this.add.text(width / 2, height / 2 + 140, 'RESUME', buttonStyle)
             .setOrigin(0.5)
             .setInteractive({ useHandCursor: true });
-        
+
         if (!hasSave) {
             resumeButton.setAlpha(0.3);
             resumeButton.disableInteractive();
@@ -68,7 +66,7 @@ class TitleScene extends Phaser.Scene {
     }
 }
 
-// --- MAIN GAMEPLAY ---
+
 class MainScene extends Phaser.Scene {
     constructor() {
         super('MainScene');
@@ -78,11 +76,21 @@ class MainScene extends Phaser.Scene {
         this.levelKey = data.level || 'level1';
         this.isTransitioning = false;
         localStorage.setItem('lastlight_level', this.levelKey);
+        this.levelTimer = 0;
     }
 
     preload() {
-        if (!this.textures.exists('player')) {
-            this.load.image('player', 'assets/player.png');
+        if (!this.textures.exists('player-idle')) {
+            this.load.spritesheet('player-idle', 'assets/Soldier-Idle.png', { frameWidth: 100, frameHeight: 100 });
+        }
+        if (!this.textures.exists('player-walk')) {
+            this.load.spritesheet('player-walk', 'assets/Soldier-Walk.png', { frameWidth: 100, frameHeight: 100 });
+        }
+        if (!this.textures.exists('player-hurt')) {
+            this.load.spritesheet('player-hurt', 'assets/Soldier-Hurt.png', { frameWidth: 100, frameHeight: 100 });
+        }
+        if (!this.textures.exists('player-death')) {
+            this.load.spritesheet('player-death', 'assets/Soldier-Death.png', { frameWidth: 100, frameHeight: 100 });
         }
         if (!this.textures.exists('bad1')) {
             this.load.image('bad1', 'assets/bad1.png');
@@ -201,17 +209,58 @@ class MainScene extends Phaser.Scene {
             spawnGlow.setDepth(2);
         }
 
-        this.player = this.physics.add.sprite(startX, startY, 'player');
-        this.player.setPushable(false);
+        // Create Player Animations
+        if (!this.anims.exists('idle')) {
+            this.anims.create({
+                key: 'idle',
+                frames: this.anims.generateFrameNumbers('player-idle', { start: 0, end: 5 }),
+                frameRate: 8,
+                repeat: -1
+            });
+        }
+        if (!this.anims.exists('walk')) {
+            this.anims.create({
+                key: 'walk',
+                frames: this.anims.generateFrameNumbers('player-walk', { start: 0, end: 7 }),
+                frameRate: 10,
+                repeat: -1
+            });
+        }
+        if (!this.anims.exists('hurt')) {
+            this.anims.create({
+                key: 'hurt',
+                frames: this.anims.generateFrameNumbers('player-hurt', { start: 0, end: 3 }),
+                frameRate: 24, // Much faster
+                repeat: -1
+            });
+        }
+        if (!this.anims.exists('death')) {
+            this.anims.create({
+                key: 'death',
+                frames: this.anims.generateFrameNumbers('player-death', { start: 0, end: 3 }),
+                frameRate: 2, // VERY slow
+                repeat: 0
+            });
+        }
+
+        this.player = this.physics.add.sprite(startX, startY, 'player-idle');
+        this.player.play('idle');
+        this.player.setPushable(true); // Now pushable to allow for mass-based resistance
+        this.player.setMass(50); // High mass so it takes many enemies to push the player
+        this.player.setImmovable(false);
         this.physics.world.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
         this.player.setCollideWorldBounds(true);
-        this.player.setScale(1.25);
+        this.player.setScale(1); // Adjusted to be much smaller as requested
         this.player.setDepth(15);
 
-        const hitWidth = this.player.width - 6;
-        const hitHeight = 8;
+        // Hitbox setup: Adjust width/height and offset to match the visual character
+        // Since the sprite is 100x100, we offset from the top-left (0,0) of that frame.
+        const hitWidth = 20;   // Width of the collision box
+        const hitHeight = 8;   // Height of the collision box
         this.player.body.setSize(hitWidth, hitHeight);
-        this.player.body.setOffset(3, this.player.height - hitHeight);
+
+        // Adjusting offset to move the box up towards the feet
+        this.player.body.setOffset(40, 52);
 
         this.physics.add.collider(this.player, customColliders);
 
@@ -219,7 +268,7 @@ class MainScene extends Phaser.Scene {
         if (frontWallsLayer) {
             frontWallsLayer.setDepth(10);
             frontWallsLayer.setCollisionByProperty({ collides: true });
-                    this.physics.add.collider(this.player, frontWallsLayer);
+            this.physics.add.collider(this.player, frontWallsLayer);
         }
 
         this.enemies = this.physics.add.group();
@@ -257,10 +306,10 @@ class MainScene extends Phaser.Scene {
             if (spawnPoint) {
                 if (Phaser.Math.Distance.Between(px, py, spawnPoint.x, spawnPoint.y) < 5 * 16) return;
             }
-            
+
             if (exitObjFind) {
-                const ex = exitObjFind.x + (exitObjFind.width || 16)/2;
-                const ey = exitObjFind.y + (exitObjFind.height || 16)/2;
+                const ex = exitObjFind.x + (exitObjFind.width || 16) / 2;
+                const ey = exitObjFind.y + (exitObjFind.height || 16) / 2;
                 if (Phaser.Math.Distance.Between(px, py, ex, ey) < 2 * 16) return;
             }
 
@@ -270,7 +319,7 @@ class MainScene extends Phaser.Scene {
         });
 
         Phaser.Utils.Array.Shuffle(validSpawnTiles);
-        
+
         const numToSpawn = Math.min(maxEnemies, validSpawnTiles.length);
         for (let i = 0; i < numToSpawn; i++) {
             const isBad2 = (i === 0) || (Math.random() < 0.10);
@@ -278,7 +327,10 @@ class MainScene extends Phaser.Scene {
             const pos = validSpawnTiles[i];
             const enemy = this.enemies.create(pos.x, pos.y, type);
             enemy.type = type;
-            
+            enemy.setPushable(true);
+            enemy.setMass(20); // Individual enemies have 20 mass (Player has 50)
+            enemy.setDrag(1000); // High drag to make them feel very heavy
+
             enemy.body.setSize(14, 4);
             enemy.body.setOffset((enemy.width - 14) / 2, enemy.height - 4);
         }
@@ -296,7 +348,13 @@ class MainScene extends Phaser.Scene {
 
         this.physics.add.collider(this.enemies, customColliders);
         this.physics.add.collider(this.enemies, frontWallsLayer);
-        this.physics.add.collider(this.enemies, this.player);
+        this.physics.add.collider(this.enemies, this.player, (obj1, obj2) => {
+            // When player collides with an enemy, apply "resistance"
+            // This slows the player down if they are pushing into the enemy
+            const player = obj1 === this.player ? obj1 : obj2;
+            player.body.velocity.x *= 0.85;
+            player.body.velocity.y *= 0.85;
+        });
 
         this.cameras.main.setBounds(0, 0, map.widthInPixels, map.heightInPixels);
         this.cameras.main.startFollow(this.player, false);
@@ -352,6 +410,16 @@ class MainScene extends Phaser.Scene {
         }
         this.heartbeatPoolIndex = 0;
         this.nextHeartbeatTime = 0;
+
+        this.leechAudioPool = [];
+        for (let i = 0; i < 30; i++) {
+            const audio = new Audio('assets/leech.mp3');
+            audio.preload = 'auto';
+            this.leechAudioPool.push(audio);
+        }
+        this.leechPoolIndex = 0;
+        this.nextLeechTime = 0;
+
         this.hasMoved = false;
 
         this.powerups = {
@@ -399,7 +467,7 @@ class MainScene extends Phaser.Scene {
             if (this.isTransitioning) return;
             this.isTransitioning = true;
             console.log("Skipping level...");
-            
+
             this.cameras.main.fadeOut(1000, 0, 0, 0);
             this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
                 const currentNum = parseInt(this.levelKey.replace('level', '')) || 1;
@@ -453,6 +521,11 @@ class MainScene extends Phaser.Scene {
     }
 
     update(time, delta) {
+        if (!this.isTransitioning) {
+            this.levelTimer += delta;
+            this.game.events.emit('timerUpdate', this.levelTimer);
+        }
+
         if (Phaser.Input.Keyboard.JustDown(this.powerKeys.ONE) && time > this.powerups[1].nextTime && this.battery >= this.powerups[1].cost) {
             this.battery -= this.powerups[1].cost;
             this.powerups[1].active = true;
@@ -479,8 +552,8 @@ class MainScene extends Phaser.Scene {
             if (this.enemies) {
                 this.enemies.getChildren().forEach(enemy => {
                     const dist = Phaser.Math.Distance.Between(enemy.x, enemy.y, this.player.x, this.player.y);
-                    if (dist <= 64) { 
-                        enemy.knockbackEnd = time + 300; 
+                    if (dist <= 64) {
+                        enemy.knockbackEnd = time + 300;
                         const angle = Phaser.Math.Angle.Between(this.player.x, this.player.y, enemy.x, enemy.y);
                         enemy.setVelocity(Math.cos(angle) * 150, Math.sin(angle) * 150);
                     }
@@ -535,7 +608,9 @@ class MainScene extends Phaser.Scene {
         if (this.keys.W.isDown) vy = -1;
         else if (this.keys.S.isDown) vy = 1;
 
-        if (vx !== 0 || vy !== 0) {
+        if (this.player.isDying) {
+            this.player.setVelocity(0);
+        } else if (vx !== 0 || vy !== 0) {
             const length = Math.sqrt(vx * vx + vy * vy);
             this.player.setVelocity((vx / length) * speed, (vy / length) * speed);
         } else {
@@ -553,6 +628,7 @@ class MainScene extends Phaser.Scene {
         this.flickerSprite.setPosition(this.player.x, this.player.y);
 
         const isMoving = vx !== 0 || vy !== 0;
+
 
         if (isMoving && !this.hasMoved) {
             this.hasMoved = true;
@@ -586,10 +662,10 @@ class MainScene extends Phaser.Scene {
                 if (distTiles <= 3) {
                     drainingEnemiesCount++;
                     speed = enemy.type === 'bad2' ? 20 : 10;
-                    
+
                     const offset = (Math.random() - 0.5) * 1.5;
                     enemy.setOrigin(0.5 + (offset / enemy.width), 0.5 + (offset / enemy.height));
-                    
+
                     const drainAmount = (enemy.type === 'bad2' ? 2.5 : 1.0) * (delta / 1000);
                     if (!this.isInfiniteBattery && !this.isBatteryFrozen) {
                         this.battery = Math.max(0, this.battery - drainAmount);
@@ -597,9 +673,9 @@ class MainScene extends Phaser.Scene {
                 } else {
                     enemy.setOrigin(0.5, 0.5);
                 }
-                
+
                 this.physics.moveToObject(enemy, this.player, speed);
-                
+
                 if (enemy.body.velocity.x !== 0) {
                     enemy.setFlipX(enemy.body.velocity.x > 0);
                 }
@@ -609,54 +685,134 @@ class MainScene extends Phaser.Scene {
             }
         });
 
+        // Handle Animations & Hurt Effect
+        if (!this.player.isDying) {
+            if (isMoving) {
+                if (this.player.anims.currentAnim?.key !== 'walk') {
+                    this.player.play('walk');
+                }
+            } else {
+                if (this.player.anims.currentAnim?.key !== 'idle') {
+                    this.player.play('idle');
+                }
+            }
+
+            // Handle Hurt Visuals (Smooth Red Dip)
+            if (drainingEnemiesCount > 0) {
+                if (this.hurtTween) {
+                    this.hurtTween.stop();
+                    this.hurtTween = null;
+                }
+                this.player.setTint(0xff6666);
+                this.player.lastDrained = time;
+            } else if (this.player.tintTopLeft !== 0xffffff && !this.hurtTween) {
+                // Fade out the red tint
+                this.hurtTween = this.tweens.addCounter({
+                    from: 102,
+                    to: 255,
+                    duration: 600,
+                    onUpdate: (tween) => {
+                        const val = Math.floor(tween.getValue());
+                        this.player.setTint(Phaser.Display.Color.GetColor(255, val, val));
+                    },
+                    onComplete: () => {
+                        this.player.clearTint();
+                        this.hurtTween = null;
+                    }
+                });
+            }
+        }
+
+        if (drainingEnemiesCount > 0 && time > this.nextLeechTime) {
+            const sound = this.leechAudioPool[this.leechPoolIndex];
+            if (sound) {
+                sound.playbackRate = 0.85 + Math.random() * 0.3;
+                sound.volume = Math.min(1.0, 0.3 + (drainingEnemiesCount * 0.15));
+                sound.currentTime = 0;
+                sound.play().catch(() => { });
+            }
+            this.leechPoolIndex = (this.leechPoolIndex + 1) % this.leechAudioPool.length;
+
+            const baseDelay = 450;
+            const delay = (baseDelay / Math.pow(drainingEnemiesCount, 0.6)) + (Math.random() * 50);
+            this.nextLeechTime = time + delay;
+        }
+
         if (this.regenPoints) {
             let isRegenerating = false;
             this.regenPoints.getChildren().forEach(regen => {
                 regen.setDepth(regen.y > this.player.y ? 16 : 14);
-                
+
                 const playerTileX = Math.floor(this.player.x / 16);
                 const playerTileY = Math.floor(this.player.y / 16);
                 const regenTileX = Math.floor(regen.x / 16);
                 const regenTileY = Math.floor(regen.y / 16);
-                
+
                 if (Math.abs(playerTileX - regenTileX) <= 1 && Math.abs(playerTileY - regenTileY) <= 1) {
                     isRegenerating = true;
                 }
             });
-            
+
             if (isRegenerating && !this.isBatteryFrozen) {
-                const regenMultiplier = drainingEnemiesCount > 3 ? 2.5 : 1.5;
-                const regenAmount = 1.0 * regenMultiplier * (delta / 1000);
-                this.battery = Math.min(100, this.battery + regenAmount);
+                let regenAmountPerSec;
+                if (drainingEnemiesCount === 0) {
+                    regenAmountPerSec = 0.4; // Slightly slower base
+                } else {
+                    // Reduced power: now scales at 1.2 per enemy
+                    // N=1: 1.2 heal vs ~2.0 drain (Below)
+                    // N=5: 6.0 heal vs ~6.0 drain (Neutral)
+                    // N=8: 9.6 heal vs ~9.0 drain (Slightly above)
+                    regenAmountPerSec = (drainingEnemiesCount * 1.2);
+                }
+                this.battery = Math.min(100, this.battery + (regenAmountPerSec * delta / 1000));
             }
         }
 
         this.game.events.emit('batteryUpdate', this.battery);
 
-        if (this.battery <= 0 && !this.isTransitioning) {
-            this.isTransitioning = true;
-            this.cameras.main.fadeOut(500, 0, 0, 0);
-            this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
-                this.scene.start('GameOverScene', { level: this.levelKey });
+        if (this.battery <= 0 && !this.isTransitioning && !this.player.isDying) {
+            this.player.isDying = true;
+            this.player.setVelocity(0);
+            this.player.play('death');
+
+            // Shaking effect
+            this.tweens.add({
+                targets: this.player,
+                x: '+=2',
+                y: '+=2',
+                duration: 50,
+                yoyo: true,
+                repeat: 20,
+                onComplete: () => {
+                    this.isTransitioning = true;
+                    this.cameras.main.fadeOut(1000, 0, 0, 0);
+                    this.cameras.main.once(Phaser.Cameras.Scene2D.Events.FADE_OUT_COMPLETE, () => {
+                        this.scene.start('GameOverScene', { level: this.levelKey });
+                    });
+                }
             });
         }
 
         if (this.hasMoved && time > this.nextHeartbeatTime) {
             const batteryRatio = Math.max(0, this.battery / 100);
-
-            const volume = 0.5 + ((1 - batteryRatio) * 0.5);
-
+            const volume = Math.min(1.0, 0.8 + ((1 - batteryRatio) * 0.4));
             const delay = 500 + (batteryRatio * 4000);
 
-            for (let i = 0; i < 2; i++) {
+            console.log(`[Audio] Beat! Vol: ${volume.toFixed(2)}, Battery: ${this.battery.toFixed(0)}%, Delay: ${delay}ms`);
+
+            for (let i = 0; i < 4; i++) {
                 const sound = this.heartbeatAudioPool[this.heartbeatPoolIndex];
-                sound.volume = volume;
-
-                if (sound.readyState >= 1) {
+                if (sound) {
+                    sound.volume = volume;
                     sound.currentTime = 0;
+                    sound.play().catch(e => {
+                        if (e.name === 'NotAllowedError') {
+                            console.warn('[Audio] Playback blocked! Click the game screen to enable audio.');
+                        } else {
+                            console.error('[Audio] Playback error:', e);
+                        }
+                    });
                 }
-                sound.play().catch(e => console.warn('Audio play blocked:', e));
-
                 this.heartbeatPoolIndex = (this.heartbeatPoolIndex + 1) % this.heartbeatAudioPool.length;
             }
 
@@ -768,8 +924,8 @@ class EndScene extends Phaser.Scene {
             backgroundColor: '#111111',
             padding: { x: 20, y: 10 }
         })
-        .setOrigin(0.5)
-        .setInteractive({ useHandCursor: true });
+            .setOrigin(0.5)
+            .setInteractive({ useHandCursor: true });
 
         btn.on('pointerdown', () => {
             this.cameras.main.fadeOut(1000, 0, 0, 0);
@@ -783,7 +939,7 @@ class EndScene extends Phaser.Scene {
     }
 }
 
-// --- UI & HUD ---
+
 class UIScene extends Phaser.Scene {
     constructor() {
         super({ key: 'UIScene', active: false });
@@ -854,6 +1010,20 @@ class UIScene extends Phaser.Scene {
 
         this.game.events.on('compassUpdate', (data) => {
             this.compassData = data;
+        });
+
+        this.timerText = this.add.text(20, 580, '00:00', {
+            fontFamily: '"Rethink Sans"',
+            fontSize: '24px',
+            color: '#ffffff',
+            alpha: 0.8
+        }).setOrigin(0, 1);
+
+        this.game.events.on('timerUpdate', (timerMs) => {
+            const totalSeconds = Math.floor(timerMs / 1000);
+            const minutes = Math.floor(totalSeconds / 60);
+            const seconds = totalSeconds % 60;
+            this.timerText.setText(`${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`);
         });
     }
 
@@ -928,7 +1098,7 @@ class UIScene extends Phaser.Scene {
     }
 }
 
-// --- CONFIGURATION ---
+
 const config = {
     type: Phaser.AUTO,
     width: 800,

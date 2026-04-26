@@ -2,5 +2,7 @@ node_modules/
 .DS_Store
 dist/
 build/
+LastLight-win32-x64/
+*.exe
 .env
 *.log
